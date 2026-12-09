@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Footage Finder</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+:root{--bg:#0e1512;--panel:#18231e;--line:#2b3b33;--text:#eef4f0;--muted:#9db0a5;--accent:#3ddc84}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,"Noto Sans Ethiopic",sans-serif}
+main{max-width:760px;margin:auto;padding:16px 16px 110px}
+h1{font-size:22px;margin:4px 0 14px}
+section,details,.scene{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+input,select,textarea,button,.file{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 11px}
+input:not([type=checkbox]),select,textarea{width:100%;margin:4px 0}
+textarea{min-height:200px}
+button,.file{cursor:pointer;display:inline-block}
+button.main{background:var(--accent);color:#06210f;border:0;font-weight:700}
+button:disabled{opacity:.5}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px}
+.row>.grow{flex:1;min-width:150px}
+.muted{color:var(--muted);font-size:13px}
+.head{display:flex;justify-content:space-between;gap:8px;font-weight:700}
+.tag{color:var(--accent);font-size:12px;text-transform:uppercase}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin-top:10px}
+.item{border:2px solid transparent;border-radius:8px;overflow:hidden;background:var(--bg);cursor:pointer}
+.item img{width:100%;height:100px;object-fit:cover;display:block}
+.item div{font-size:11px;padding:4px 6px;color:var(--muted)}
+.item a{color:var(--accent)}
+.chosen img{max-width:100%;border-radius:8px;margin-top:8px;border:2px solid var(--accent)}
+.bar{position:fixed;bottom:0;left:0;right:0;background:var(--panel);border-top:1px solid var(--line);padding:10px 16px}
+.bar .row{max-width:760px;margin:auto}
+#status{max-width:760px;margin:0 auto 6px;font-size:13px;color:var(--muted)}
+#gate{max-width:420px;margin:15vh auto;padding:20px;text-align:center}
+[hidden]{display:none!important}
+.user{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px}
+</style>
+</head>
+<body>
+<section id="gate">
+<h1>Footage Finder</h1>
+<p id="gateText">Loading...</p>
+<button id="signIn" class="main" hidden>Sign in with Google</button>
+<button id="signOutGate" hidden>Sign out</button>
+</section>
+
+<main id="app" hidden>
+<div class="row"><h1 class="grow">Footage Finder</h1><button id="signOutApp">Sign out</button></div>
+
+<details id="adminPanel" hidden>
+<summary>Users <span id="pendingCount" class="tag"></span></summary>
+<div id="users"></div>
+</details>
+
+<details id="settings">
+<summary>Settings</summary>
+<div id="keyFields">
+<label>Gemini API key (required)<input id="geminiKey" type="password" autocomplete="off"></label>
+<label>Pixabay API key (optional)<input id="pixabayKey" type="password" autocomplete="off"></label>
+<button id="saveKeys" class="main">Save keys</button>
+</div>
+<label>Gemini model<select id="model"></select></label>
+<button id="loadModels">Load models</button>
+<label class="row"><input id="shareAlike" type="checkbox"> Include CC BY-SA images (more results, stricter reuse terms)</label>
+</details>
+
+<section>
+<div class="row"><select id="projects" class="grow"></select><button id="newProject">New video</button><button id="deleteProject">Delete</button></div>
+<input id="name" placeholder="Video title">
+<textarea id="script" placeholder="Paste the Amharic script here"></textarea>
+<div class="row"><label class="grow">Video length in minutes<input id="minutes" type="number" min="1" value="15"></label></div>
+<div class="row"><button id="analyze" class="main">Analyze script</button></div>
+</section>
+
+<div id="scenes"></div>
+</main>
+
+<div class="bar" id="bar" hidden>
+<div id="status">Ready</div>
+<div class="row"><button id="autoRun" class="main">Run all</button><button id="exportZip">Download ZIP</button></div>
+</div>
+
+<script src="app.js"></script>
+<script type="module" src="auth.js"></script>
+</body>
+</html>
