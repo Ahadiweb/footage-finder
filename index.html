@@ -23,7 +23,7 @@ button:disabled{opacity:.5}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px}
 .row>.grow{flex:1;min-width:150px}
 .muted{color:var(--muted);font-size:13px}
-.head{display:flex;justify-content:space-between;gap:8px;font-weight:700}
+.secs{width:90px}.synctext{margin:8px 0;max-height:30vh;overflow:auto;font-size:1.15em;line-height:1.5}#syncAudio{width:100%}.head{display:flex;justify-content:space-between;gap:8px;font-weight:700}
 .tag{color:var(--accent);font-size:12px;text-transform:uppercase}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin-top:10px}
 .item{border:2px solid transparent;border-radius:8px;overflow:hidden;background:var(--bg);cursor:pointer}
@@ -83,6 +83,15 @@ video{width:100%;border-radius:8px;margin-top:10px;background:#000}
 <label class="file">Use my voice file<input id="voiceFile" type="file" accept="audio/*" hidden></label>
 </div>
 <div class="row"><button id="analyze" class="main">Analyze script</button></div>
+<div class="row"><button id="syncVoice">Sync with my voice</button><button id="resetTiming">Reset timing</button></div>
+</section>
+
+<section id="syncPanel" hidden>
+<div class="head"><span id="syncScene"></span><span id="syncTime">0:00</span></div>
+<div id="syncText" class="synctext"></div>
+<audio id="syncAudio" controls></audio>
+<div class="row"><button id="syncNext" class="main grow">Scene ends now</button><button id="syncUndo">Undo</button><button id="syncCancel">Cancel</button></div>
+<div class="muted">Listen to your voice. Tap the green button the moment each scene's script finishes.</div>
 </section>
 
 <section id="videoPanel">
