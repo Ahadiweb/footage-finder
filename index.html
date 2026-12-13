@@ -6,6 +6,7 @@
 <title>Footage Finder</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.js"></script>
 <style>
 :root{--bg:#0e1512;--panel:#18231e;--line:#2b3b33;--text:#eef4f0;--muted:#9db0a5;--accent:#3ddc84}
 *{box-sizing:border-box}
@@ -36,6 +37,12 @@ button:disabled{opacity:.5}
 #gate{max-width:420px;margin:15vh auto;padding:20px;text-align:center}
 [hidden]{display:none!important}
 .user{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px}
+.score{color:var(--accent);font-size:13px}
+.ok{background:var(--accent);color:#06210f;border:0;font-weight:700}
+.warn{color:#ffb454;font-size:12px}
+progress{width:100%;height:10px;margin-top:8px}
+video{width:100%;border-radius:8px;margin-top:10px;background:#000}
+.checks label{display:flex;gap:8px;align-items:center;margin-top:6px}
 </style>
 </head>
 <body>
@@ -59,6 +66,7 @@ button:disabled{opacity:.5}
 <div id="keyFields">
 <label>Gemini API key (required)<input id="geminiKey" type="password" autocomplete="off"></label>
 <label>Pixabay API key (optional)<input id="pixabayKey" type="password" autocomplete="off"></label>
+<label>Unsplash access key (optional)<input id="unsplashKey" type="password" autocomplete="off"></label>
 <button id="saveKeys" class="main">Save keys</button>
 </div>
 <label>Gemini model<select id="model"></select></label>
@@ -70,8 +78,23 @@ button:disabled{opacity:.5}
 <div class="row"><select id="projects" class="grow"></select><button id="newProject">New video</button><button id="deleteProject">Delete</button></div>
 <input id="name" placeholder="Video title">
 <textarea id="script" placeholder="Paste the Amharic script here"></textarea>
-<div class="row"><label class="grow">Video length in minutes<input id="minutes" type="number" min="1" value="15"></label></div>
+<div class="row">
+<label class="grow">Narration length in minutes<input id="minutes" type="number" min="0.5" step="0.1" value="15"></label>
+<label class="file">Use my voice file<input id="voiceFile" type="file" accept="audio/*" hidden></label>
+</div>
 <div class="row"><button id="analyze" class="main">Analyze script</button></div>
+</section>
+
+<section id="videoPanel">
+<div><b>Video</b> <span id="approvedCount" class="muted"></span></div>
+<div class="checks">
+<label><input id="motion" type="checkbox" checked> Slow zoom and pan</label>
+<label><input id="captions" type="checkbox" checked> Name captions</label>
+</div>
+<label>Quality<select id="quality"><option value="1080">1080p (1920x1080)</option><option value="720">720p (smaller file)</option></select></label>
+<div class="row"><button id="approveAll">Approve all</button><button id="makeVideo" class="main">Make video</button></div>
+<progress id="progress" value="0" max="100" hidden></progress>
+<div id="videoResult"></div>
 </section>
 
 <div id="scenes"></div>

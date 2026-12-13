@@ -19,12 +19,14 @@ function lock(message, signedIn) {
   $("signOutGate").hidden = !signedIn;
   $("geminiKey").value = "";
   $("pixabayKey").value = "";
+  $("unsplashKey").value = "";
 }
 
 async function unlock(isAdmin) {
   const keys = (await getDoc(keysRef)).data() || {};
   $("geminiKey").value = keys.gemini || "";
   $("pixabayKey").value = keys.pixabay || "";
+  $("unsplashKey").value = keys.unsplash || "";
   $("keyFields").hidden = !isAdmin;
   $("adminPanel").hidden = !isAdmin;
   $("settings").open = isAdmin && !keys.gemini;
@@ -79,7 +81,7 @@ $("signIn").onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catc
 $("signOutGate").onclick = $("signOutApp").onclick = () => signOut(auth).then(() => location.reload());
 $("saveKeys").onclick = async () => {
   try {
-    await setDoc(keysRef, { gemini: $("geminiKey").value.trim(), pixabay: $("pixabayKey").value.trim() });
+    await setDoc(keysRef, { gemini: $("geminiKey").value.trim(), pixabay: $("pixabayKey").value.trim(), unsplash: $("unsplashKey").value.trim() });
     $("status").textContent = "Keys saved";
   } catch (error) {
     $("status").textContent = "Error: " + error.message;
