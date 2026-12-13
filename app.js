@@ -82,6 +82,7 @@ async function show(next) {
   $("script").value = project.script;
   $("minutes").value = project.minutes;
   $("videoResult").replaceChildren();
+  if (project.scenes.length) retime((Number(project.minutes) || 15) * 60);
   await listProjects();
   render();
 }
@@ -139,13 +140,26 @@ async function askGemini(parts, schema, maxOutputTokens = 65536) {
   return JSON.parse(candidate.content.parts.filter(p => p.text && !p.thought).map(p => p.text).join(""));
 }
 
+const fixed = s => s.locked && s.dur > 0;
+
 function retime(seconds) {
-  const total = project.scenes.reduce((sum, s) => sum + s.weight, 0) || 1;
+  const free = project.scenes.filter(s => !fixed(s));
+  const weights = free.reduce((sum, s) => sum + s.weight, 0) || 1;
+  const taken = project.scenes.filter(fixed).reduce((sum, s) => sum + s.dur, 0);
+  const room = Math.max(seconds - taken, free.length * 1.5);
   let at = 0;
   for (const s of project.scenes) {
+    if (!fixed(s)) s.dur = Math.max(1.5, s.weight / weights * room);
     s.time = at;
-    at += s.weight / total * seconds;
+    at += s.dur;
   }
+  return at;
+}
+
+async function applyTiming(total) {
+  $("minutes").value = (total / 60).toFixed(2);
+  await save();
+  render();
 }
 
 async function analyze() {
@@ -517,6 +531,23 @@ async function useCard(scene) {
   scene.approved = true;
 }
 
+async function normalizeImage(file) {
+  let bmp;
+  try {
+    bmp = await createImageBitmap(file);
+  } catch {
+    throw new Error("This picture format is not supported here. Save it as JPG or PNG and upload again.");
+  }
+  const scale = Math.min(1, 2560 / bmp.width);
+  const canvas = el("canvas", { width: Math.round(bmp.width * scale), height: Math.round(bmp.height * scale) });
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close();
+  return toBlob(canvas);
+}
+
 async function frame(blob) {
   const image = await createImageBitmap(blob);
   const [canvas, ctx] = newCanvas();
@@ -572,10 +603,30 @@ function sceneView(scene, index) {
   const card = el("button", { textContent: "Make card" });
   card.onclick = () => run(async () => { await useCard(scene); await save(); refresh(); updateCount(); });
   const file = el("input", { type: "file", accept: "image/*", hidden: true });
-  file.onchange = () => run(async () => file.files[0] && choose({ source: "My upload", blob: file.files[0] }, true));
+  file.onchange = () => run(async () => {
+    const chosen = file.files[0];
+    if (!chosen) return;
+    status("Reading your picture...");
+    await choose({ source: "My upload", blob: await normalizeImage(chosen) }, true);
+    status("Your picture is added");
+  });
+
+  const secs = el("input", { type: "number", min: "1", step: "0.1", value: Number(scene.dur || 0).toFixed(1), className: "secs" });
+  secs.onchange = async () => {
+    try {
+      const value = Number(secs.value);
+      if (!Number.isFinite(value) || value < 1) throw new Error("Length must be at least 1 second");
+      scene.dur = value;
+      scene.locked = true;
+      await applyTiming(retime((Number($("minutes").value) || 15) * 60));
+    } catch (error) {
+      status("Error: " + error.message);
+    }
+  };
 
   box.append(
-    el("div", { className: "head" }, el("span", { textContent: `${index + 1}. ${clock(scene.time)}` }), el("span", { className: "tag", textContent: scene.type })),
+    el("div", { className: "head" }, el("span", { textContent: `${index + 1}. starts ${clock(scene.time)}` }), el("span", { className: "tag", textContent: scene.type })),
+    el("div", { className: "row" }, el("span", { className: "muted", textContent: "Length (seconds)" }), secs, el("span", { className: "muted", textContent: scene.locked ? "set by you" : "AI estimate" })),
     el("div", { textContent: scene.summary }),
     el("details", {}, el("summary", { textContent: "Script part" }), el("div", { textContent: scene.text })),
     el("div", { className: "row" }, query, search),
@@ -780,8 +831,18 @@ async function makeVideo() {
   const waiting = scenes.map((s, i) => s.approved ? 0 : i + 1).filter(Boolean);
   if (waiting.length) throw new Error(`Approve these scenes first: ${waiting.slice(0, 12).join(", ")}${waiting.length > 12 ? "..." : ""}`);
 
-  const total = (Number($("minutes").value) || 15) * 60;
-  retime(total);
+  status("Checking every picture...");
+  const unreadable = [];
+  for (const [i, s] of scenes.entries()) {
+    try {
+      (await createImageBitmap(s.pick.blob)).close();
+    } catch {
+      unreadable.push(i + 1);
+    }
+  }
+  if (unreadable.length) throw new Error(`The picture in scene ${unreadable.join(", ")} cannot be read. Tap Remove on it, then upload it again or choose another.`);
+
+  const total = retime((Number($("minutes").value) || 15) * 60);
   const [W, H] = $("quality").value === "720" ? [1280, 720] : [1920, 1080];
   const fps = 30;
   const bitrate = W === 1920 ? 2500000 : 1200000;
@@ -789,7 +850,7 @@ async function makeVideo() {
   const { codec, mux } = await pickCodec(W, H, bitrate, fps);
   await document.fonts.load('700 40px "Noto Sans Ethiopic"', scenes.map(s => s.caption).join(" ") || "ሀ");
 
-  const durations = scenes.map((s, i) => Math.max(1.5, (i + 1 < scenes.length ? scenes[i + 1].time : total) - s.time));
+  const durations = scenes.map(s => Math.max(1, s.dur));
   const edges = [0];
   let acc = 0;
   for (const d of durations) edges.push(Math.round((acc += d) * fps));
@@ -891,13 +952,82 @@ $("voiceFile").onchange = () => run(async () => {
     audio.onerror = () => reject(new Error("Cannot read this audio file"));
     audio.src = url;
   });
-  URL.revokeObjectURL(url);
-  if (!Number.isFinite(seconds) || seconds < 5) throw new Error("Cannot read the length of this audio file");
+  if (!Number.isFinite(seconds) || seconds < 5) {
+    URL.revokeObjectURL(url);
+    throw new Error("Cannot read the length of this audio file");
+  }
+  if (voiceUrl) URL.revokeObjectURL(voiceUrl);
+  voiceUrl = url;
+  voiceSeconds = seconds;
   $("minutes").value = (seconds / 60).toFixed(2);
   if (project.scenes.length) retime(seconds);
   await save();
   render();
-  status(`Narration length set to ${clock(seconds)}`);
+  status(`Narration length set to ${clock(seconds)}. Tap "Sync with my voice" to set each scene exactly.`);
+});
+
+let voiceUrl = null;
+let voiceSeconds = 0;
+const sync = { marks: [], index: 0 };
+const syncAudio = () => $("syncAudio");
+
+function syncShow() {
+  const scenes = project.scenes;
+  const last = sync.index >= scenes.length - 1;
+  $("syncScene").textContent = `Scene ${sync.index + 1} of ${scenes.length}`;
+  $("syncText").textContent = scenes[sync.index].text;
+  $("syncNext").textContent = last ? "Finish" : "Scene ends now";
+  $("syncTime").textContent = clock(syncAudio().currentTime);
+}
+
+$("syncVoice").onclick = () => {
+  if (!project.scenes.length) return status("Analyze the script first.");
+  if (!voiceUrl) return status('Choose your voice file first with "Use my voice file".');
+  sync.marks = [];
+  sync.index = 0;
+  syncAudio().src = voiceUrl;
+  syncAudio().currentTime = 0;
+  $("syncPanel").hidden = false;
+  syncShow();
+  syncAudio().play().catch(() => status("Tap play on the audio bar to start."));
+};
+syncAudio().ontimeupdate = () => { $("syncTime").textContent = clock(syncAudio().currentTime); };
+
+async function syncFinish() {
+  const scenes = project.scenes;
+  const ends = [...sync.marks, voiceSeconds];
+  let before = 0;
+  scenes.forEach((s, i) => {
+    const end = Math.max(ends[i], before + 1);
+    s.dur = end - before;
+    s.locked = true;
+    before = end;
+  });
+  syncAudio().pause();
+  $("syncPanel").hidden = true;
+  await applyTiming(retime(before));
+  status(`Timing set from your voice: ${clock(before)} in total`);
+}
+
+$("syncNext").onclick = () => run(async () => {
+  const now = syncAudio().currentTime;
+  if (sync.index >= project.scenes.length - 1) return syncFinish();
+  sync.marks.push(Math.max(0, now - 0.2));
+  sync.index++;
+  syncShow();
+});
+$("syncUndo").onclick = () => {
+  if (!sync.index) return;
+  const back = sync.marks.pop();
+  sync.index--;
+  syncAudio().currentTime = Math.max(0, back - 2);
+  syncShow();
+};
+$("syncCancel").onclick = () => { syncAudio().pause(); $("syncPanel").hidden = true; };
+$("resetTiming").onclick = () => run(async () => {
+  project.scenes.forEach(s => { s.locked = false; });
+  await applyTiming(retime((Number($("minutes").value) || 15) * 60));
+  status("Timing is back to the AI estimate");
 });
 $("newProject").onclick = () => run(async () => { await save(); await show(blank()); });
 $("projects").onchange = () => run(async () => {
