@@ -182,12 +182,13 @@ async function analyze() {
         type: { type: "STRING", enum: ["person", "stadium", "team", "match", "generic", "card"] },
         entity: text,
         need: text,
+        energy: { type: "STRING", enum: ["calm", "normal", "intense"] },
         caption: text,
         queries: list,
         cardTitle: text,
         cardLines: list
       },
-      required: ["start", "end", "summary", "type", "entity", "need", "caption", "queries", "cardTitle", "cardLines"]
+      required: ["start", "end", "summary", "type", "entity", "need", "energy", "caption", "queries", "cardTitle", "cardLines"]
     }
   };
   const prompt = `You are a video editor's assistant for a football YouTube channel. The script below is in Amharic with numbered lines.
@@ -199,6 +200,7 @@ For each scene:
   Use match only for general football action. Use generic for fans, balls, pitches and other non-specific footage.
 - entity: the exact English Wikipedia or Wikimedia Commons name of the single main person, club, stadium or competition the scene is about, for example "Mauricio Pochettino", "Old Trafford", "Brentford F.C.". Empty if none or several.
 - need: one English sentence describing exactly what the picture must show.
+- energy: how the editor should pace this scene. calm for background, history and reflection; normal for ordinary narration; intense for goals, big moments, rivalries, shocking news and hype.
 - caption: a very short on-screen label (at most 4 words, English or Amharic) such as the person's name. Empty if not useful.
 - queries: 3 short English image search phrases, from most specific to most general. For a person use the full name alone first. No licence words.
 - cardTitle and cardLines: a short on-screen graphic in Amharic (player and club names may stay in English), at most 4 short lines. Use only facts written in the script.
@@ -575,6 +577,12 @@ function render() {
 
 function sceneView(scene, index) {
   const box = el("div", { className: "scene" });
+  const choice = (list, key) => {
+    const select = el("select", {}, ...list.map(([value, label]) => el("option", { value, textContent: label })));
+    select.value = scene[key] || (key === "energy" ? "normal" : "auto");
+    select.onchange = async () => { scene[key] = select.value; await save(); };
+    return select;
+  };
   const refresh = () => box.replaceWith(sceneView(scene, index));
   const choose = async (pick, approved) => {
     scene.pick = pick;
@@ -624,13 +632,20 @@ function sceneView(scene, index) {
     }
   };
 
+  const upload = el("label", { className: "file" }, scene.pick ? "Replace picture" : "Upload picture", file);
+  const style = el("details", {}, el("summary", { textContent: "Style for this scene" }),
+    el("div", { className: "muted", textContent: "Pace" }), choice([["calm", "Calm"], ["normal", "Normal"], ["intense", "Intense"]], "energy"),
+    el("div", { className: "muted", textContent: "Camera move" }), choice([["auto", "Auto"], ["push", "Push in"], ["pull", "Pull out"], ["panL", "Pan left"], ["panR", "Pan right"], ["up", "Drift up"], ["down", "Drift down"], ["still", "Still"]], "motion"),
+    el("div", { className: "muted", textContent: "Transition to the next scene" }), choice([["auto", "Auto"], ["fade", "Fade"], ["dip", "Dip to black"], ["slide", "Slide"], ["zoom", "Zoom through"], ["wipe", "Wipe"], ["flash", "Flash"], ["cut", "Cut"]], "transition"));
   box.append(
     el("div", { className: "head" }, el("span", { textContent: `${index + 1}. starts ${clock(scene.time)}` }), el("span", { className: "tag", textContent: scene.type })),
-    el("div", { className: "row" }, el("span", { className: "muted", textContent: "Length (seconds)" }), secs, el("span", { className: "muted", textContent: scene.locked ? "set by you" : "AI estimate" })),
     el("div", { textContent: scene.summary }),
+    ...(scene.need ? [el("div", { className: "muted", textContent: "Picture idea: " + scene.need })] : []),
+    el("div", { className: "row" }, upload, card),
+    el("div", { className: "row" }, el("span", { className: "muted", textContent: "Length (seconds)" }), secs, el("span", { className: "muted", textContent: scene.locked ? "set by you" : "AI estimate" })),
+    style,
     el("details", {}, el("summary", { textContent: "Script part" }), el("div", { textContent: scene.text })),
-    el("div", { className: "row" }, query, search),
-    el("div", { className: "row" }, card, el("label", { className: "file" }, "Upload mine", file))
+    el("details", {}, el("summary", { textContent: "Find free pictures (optional)" }), el("div", { className: "row" }, query, search))
   );
 
   if (scene.pick) {
@@ -771,9 +786,19 @@ async function exportZip() {
 }
 
 const ease = t => t * t * (3 - 2 * t);
+const clamp01 = t => Math.min(1, Math.max(0, t));
 
-async function prepare(scene) {
-  const bmp = await createImageBitmap(scene.pick.blob);
+async function prepare(scene, look) {
+  let bmp = await createImageBitmap(scene.pick.blob);
+  if (canFilter && look.filter) {
+    const scale = Math.min(1, 2560 / bmp.width);
+    const graded = el("canvas", { width: Math.round(bmp.width * scale), height: Math.round(bmp.height * scale) });
+    const g = graded.getContext("2d");
+    g.filter = look.filter;
+    g.drawImage(bmp, 0, 0, graded.width, graded.height);
+    bmp.close();
+    bmp = await createImageBitmap(graded);
+  }
   const small = el("canvas", { width: 160, height: 90 });
   const c = small.getContext("2d");
   const s = Math.max(160 / bmp.width, 90 / bmp.height);
@@ -781,37 +806,281 @@ async function prepare(scene) {
   return { bmp, small, card: scene.pick.source === "Own card", caption: scene.caption || "" };
 }
 
-function drawScene(ctx, p, local, W, H, index, opts, alpha) {
-  ctx.globalAlpha = alpha;
+const MOTIONS = {
+  calm: ["pull", "panL", "up", "panR"],
+  normal: ["push", "panR", "pull", "panL", "down"],
+  intense: ["push", "panL", "push", "panR"]
+};
+const TRANSITIONS = {
+  calm: ["fade", "dip", "fade", "slide"],
+  normal: ["fade", "slide", "wipe", "fade", "zoom"],
+  intense: ["flash", "zoom", "slide", "wipe"]
+};
+const TRANSITION_TIME = { fade: 0.5, dip: 0.6, slide: 0.45, zoom: 0.45, wipe: 0.45, flash: 0.3, cut: 0 };
+const PUNCH = { calm: 0, normal: 0.025, intense: 0.05 };
+const LOOKS = {
+  broadcast: { filter: "contrast(1.1) saturate(1.2) brightness(1.02)" },
+  cinematic: { filter: "contrast(1.12) saturate(0.95)", tint: ["rgb(20,110,140)", "rgb(255,150,60)", 0.32] },
+  moody: { filter: "contrast(1.2) saturate(0.75) brightness(0.9)", tint: ["rgb(30,60,120)", "rgb(70,35,35)", 0.25] },
+  clean: { filter: "" }
+};
+const canFilter = typeof CanvasRenderingContext2D !== "undefined" && "filter" in CanvasRenderingContext2D.prototype;
+const energyOf = s => (MOTIONS[s.energy] ? s.energy : "normal");
+
+function chooseStyles(scenes, lengths) {
+  const pick = (list, i, last) => {
+    for (let k = 0; k < list.length; k++) {
+      const v = list[(i + k) % list.length];
+      if (v !== last) return v;
+    }
+    return list[0];
+  };
+  let lastMove = "";
+  let lastCut = "";
+  return scenes.map((s, i) => {
+    const energy = energyOf(s);
+    let motion = "still";
+    if (s.pick.source !== "Own card") {
+      motion = s.motion && s.motion !== "auto" ? s.motion : pick(MOTIONS[energy], i, lastMove);
+      if (motion !== "still") lastMove = motion;
+    }
+    let transition = "cut";
+    if (i + 1 < scenes.length) {
+      transition = s.transition && s.transition !== "auto" ? s.transition : pick(TRANSITIONS[energyOf(scenes[i + 1])], i, lastCut);
+      lastCut = transition;
+    }
+    const room = 0.45 * Math.min(lengths[i], lengths[i + 1] ?? lengths[i]);
+    return { motion, transition, x: Math.min(TRANSITION_TIME[transition], room), punch: PUNCH[energy] };
+  });
+}
+
+function paint(ctx, p, t, lt, style, W, H) {
   ctx.drawImage(p.small, 0, 0, W, H);
   ctx.fillStyle = "rgba(0,0,0,0.35)";
   ctx.fillRect(0, 0, W, H);
   const iw = p.bmp.width, ih = p.bmp.height;
   const cover = !p.card && Math.abs(iw / ih - W / H) < 0.3;
   const base = p.card ? W / iw : cover ? Math.max(W / iw, H / ih) : Math.min(W / iw, H / ih);
-  const e = ease(Math.min(1, local.t));
-  const zoom = opts.motion && !p.card ? (index % 2 ? 1.07 - 0.07 * e : 1 + 0.07 * e) : 1;
+  const e = ease(clamp01(t));
+  let zoom = 1, px = 0, py = 0;
+  if (!p.card && style.motion !== "still") {
+    if (style.motion === "push") zoom = 1 + 0.11 * e;
+    else if (style.motion === "pull") zoom = 1.11 - 0.11 * e;
+    else {
+      zoom = 1.1;
+      if (style.motion === "panL") px = 0.5 - e;
+      if (style.motion === "panR") px = e - 0.5;
+      if (style.motion === "up") py = 0.5 - e;
+      if (style.motion === "down") py = e - 0.5;
+    }
+    zoom += style.punch * (1 - ease(clamp01(lt / 0.4)));
+  }
   const dw = iw * base * zoom, dh = ih * base * zoom;
-  const maxX = cover ? Math.max(0, (dw - W) / 2) : 0;
-  const dx = opts.motion && !p.card ? Math.max(-maxX, Math.min(maxX, (index % 2 ? -1 : 1) * (e - 0.5) * W * 0.04)) : 0;
-  ctx.drawImage(p.bmp, W / 2 - dw / 2 + dx, H / 2 - dh / 2, dw, dh);
-  if (opts.captions && p.caption && !p.card) {
-    const fade = Math.min(1, local.lt / 0.4, (local.dur - local.lt) / 0.4);
-    if (fade > 0) {
-      const size = Math.round(H * 0.045);
-      ctx.font = `700 ${size}px "Noto Sans Ethiopic", system-ui, sans-serif`;
-      const w = ctx.measureText(p.caption).width;
-      const x = W * 0.06, y = H * 0.88, pad = size * 0.5;
-      ctx.globalAlpha = alpha * fade;
-      ctx.fillStyle = "rgba(14,21,18,0.82)";
-      ctx.fillRect(x, y - size, w + pad * 2 + 10, size * 1.7);
-      ctx.fillStyle = "#3ddc84";
-      ctx.fillRect(x, y - size, 10, size * 1.7);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillText(p.caption, x + pad + 10, y + size * 0.3);
+  const maxX = Math.max(0, (dw - W) / 2), maxY = Math.max(0, (dh - H) / 2);
+  const dx = Math.max(-maxX, Math.min(maxX, px * Math.min(maxX * 2, W * 0.1)));
+  const dy = Math.max(-maxY, Math.min(maxY, py * Math.min(maxY * 2, H * 0.1)));
+  ctx.drawImage(p.bmp, W / 2 - dw / 2 + dx, H / 2 - dh / 2 + dy, dw, dh);
+}
+
+function transitionFrame(ctx, kind, p, drawA, drawB, W, H) {
+  const e = ease(p);
+  const cover = (colour, alpha) => {
+    ctx.globalAlpha = clamp01(alpha);
+    ctx.fillStyle = colour;
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 1;
+  };
+  if (kind === "dip") {
+    if (p < 0.5) { drawA(); cover("#000", ease(p * 2)); } else { drawB(); cover("#000", ease((1 - p) * 2)); }
+  } else if (kind === "slide") {
+    ctx.save(); ctx.translate(-e * W, 0); drawA(); ctx.restore();
+    ctx.save(); ctx.translate((1 - e) * W, 0); drawB(); ctx.restore();
+  } else if (kind === "zoom") {
+    ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(0.86 + 0.14 * e, 0.86 + 0.14 * e); ctx.translate(-W / 2, -H / 2); drawB(); ctx.restore();
+    ctx.save(); ctx.globalAlpha = 1 - e; ctx.translate(W / 2, H / 2); ctx.scale(1 + 0.35 * e, 1 + 0.35 * e); ctx.translate(-W / 2, -H / 2); drawA(); ctx.restore();
+    ctx.globalAlpha = 1;
+  } else if (kind === "wipe") {
+    const skew = H * 0.25, x = e * (W + skew);
+    drawA();
+    ctx.save();
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(x, 0); ctx.lineTo(x - skew, H); ctx.lineTo(0, H); ctx.closePath(); ctx.clip();
+    drawB();
+    ctx.restore();
+    ctx.save(); ctx.strokeStyle = "#3ddc84"; ctx.lineWidth = H * 0.006; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x - skew, H); ctx.stroke(); ctx.restore();
+  } else if (kind === "flash") {
+    if (p < 0.5) drawA(); else drawB();
+    cover("#fff", (1 - Math.abs(p * 2 - 1)) * 0.85);
+  } else {
+    drawA();
+    ctx.globalAlpha = e; drawB(); ctx.globalAlpha = 1;
+  }
+}
+
+function makeOverlays(W, H, look, opts) {
+  const o = {};
+  if (look.tint && canFilter) {
+    const c = el("canvas", { width: W, height: H });
+    const g = c.getContext("2d").createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, look.tint[0]);
+    g.addColorStop(1, look.tint[1]);
+    c.getContext("2d").fillStyle = g;
+    c.getContext("2d").fillRect(0, 0, W, H);
+    o.tint = c;
+  }
+  if (opts.film) {
+    const v = el("canvas", { width: W, height: H });
+    const vc = v.getContext("2d");
+    const g = vc.createRadialGradient(W / 2, H / 2, H * 0.45, W / 2, H / 2, Math.hypot(W, H) * 0.55);
+    g.addColorStop(0, "rgba(0,0,0,0)");
+    g.addColorStop(1, "rgba(0,0,0,0.55)");
+    vc.fillStyle = g;
+    vc.fillRect(0, 0, W, H);
+    o.film = [0, 1, 2].map(() => {
+      const n = el("canvas", { width: 480, height: 270 });
+      const nc = n.getContext("2d");
+      const d = nc.createImageData(480, 270);
+      for (let k = 0; k < d.data.length; k += 4) {
+        d.data[k] = d.data[k + 1] = d.data[k + 2] = Math.random() < 0.5 ? 0 : 255;
+        d.data[k + 3] = Math.random() * 30;
+      }
+      nc.putImageData(d, 0, 0);
+      const frame = el("canvas", { width: W, height: H });
+      const fc = frame.getContext("2d");
+      fc.drawImage(v, 0, 0);
+      fc.drawImage(n, 0, 0, W, H);
+      return frame;
+    });
+  }
+  return o;
+}
+
+function wrapLines(ctx, text, maxWidth) {
+  const lines = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    const next = line ? `${line} ${word}` : word;
+    if (ctx.measureText(next).width > maxWidth && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
     }
   }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function chunkText(text, duration) {
+  const parts = [];
+  let words = [];
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    words.push(word);
+    if (words.length >= 7 || words.join(" ").length >= 38 || (words.length >= 3 && /[።፧?!.]$/.test(word))) {
+      parts.push(words.join(" "));
+      words = [];
+    }
+  }
+  if (words.length) parts.push(words.join(" "));
+  const total = parts.reduce((sum, s) => sum + s.length, 0) || 1;
+  let at = 0;
+  return parts.map(s => {
+    const d = s.length / total * duration;
+    const chunk = { text: s, from: at, to: at + d };
+    at += d;
+    return chunk;
+  });
+}
+
+const FONT = size => `700 ${size}px "Noto Sans Ethiopic", system-ui, sans-serif`;
+
+function drawStrap(ctx, text, lt, dur, W, H, y) {
+  const end = Math.min(5.2, dur - 0.3);
+  const k = Math.min(ease(clamp01((lt - 0.7) / 0.5)), ease(clamp01((end - lt) / 0.4)));
+  if (k <= 0 || end <= 0.9) return;
+  const size = Math.round(H * 0.045), pad = size * 0.5;
+  ctx.save();
+  ctx.font = FONT(size);
+  const panel = ctx.measureText(text).width + pad * 2 + 14;
+  const x = W * 0.06 - (1 - k) * (panel + W * 0.06);
+  ctx.globalAlpha = 0.88;
+  ctx.fillStyle = "rgba(14,21,18,1)";
+  ctx.fillRect(x, y - size, panel, size * 1.7);
   ctx.globalAlpha = 1;
+  ctx.fillStyle = "#3ddc84";
+  ctx.fillRect(x, y - size, 12, size * 1.7);
+  ctx.fillRect(x, y + size * 0.7, panel * ease(clamp01((lt - 0.9) / 0.6)), 4);
+  ctx.fillStyle = "#fff";
+  ctx.fillText(text, x + pad + 14, y + size * 0.3);
+  ctx.restore();
+}
+
+function drawSubtitle(ctx, chunks, lt, W, H) {
+  const chunk = chunks.find(c => lt >= c.from && lt < c.to);
+  if (!chunk) return;
+  const size = Math.round(H * 0.046);
+  ctx.save();
+  ctx.font = FONT(size);
+  ctx.textAlign = "center";
+  ctx.lineJoin = "round";
+  ctx.globalAlpha = clamp01((lt - chunk.from) / 0.12);
+  const lines = wrapLines(ctx, chunk.text, W * 0.8);
+  const lead = size * 1.3;
+  let y = H * 0.93 - (lines.length - 1) * lead;
+  for (const line of lines) {
+    ctx.lineWidth = size * 0.16;
+    ctx.strokeStyle = "rgba(0,0,0,0.9)";
+    ctx.strokeText(line, W / 2, y);
+    ctx.fillStyle = "#fff";
+    ctx.fillText(line, W / 2, y);
+    y += lead;
+  }
+  ctx.restore();
+}
+
+function drawTitle(ctx, text, lt, W, H) {
+  const k = Math.min(ease(clamp01((lt - 0.3) / 0.7)), ease(clamp01((3.6 - lt) / 0.5)));
+  if (k <= 0) return;
+  const size = Math.round(H * 0.075);
+  ctx.save();
+  ctx.globalAlpha = 0.45 * k;
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, W, H);
+  ctx.globalAlpha = k;
+  ctx.font = FONT(size);
+  ctx.textAlign = "center";
+  ctx.lineJoin = "round";
+  const lines = wrapLines(ctx, text, W * 0.8);
+  const lead = size * 1.25;
+  let y = H / 2 - ((lines.length - 1) * lead) / 2 + (1 - k) * H * 0.03;
+  for (const line of lines) {
+    ctx.lineWidth = size * 0.1;
+    ctx.strokeStyle = "rgba(0,0,0,0.6)";
+    ctx.strokeText(line, W / 2, y);
+    ctx.fillStyle = "#fff";
+    ctx.fillText(line, W / 2, y);
+    y += lead;
+  }
+  ctx.fillStyle = "#3ddc84";
+  ctx.fillRect(W / 2 - W * 0.07 * k, y - lead * 0.35, W * 0.14 * k, H * 0.006);
+  ctx.restore();
+}
+
+function drawBrand(ctx, text, W, H) {
+  const size = Math.round(H * 0.03);
+  ctx.save();
+  ctx.font = FONT(size);
+  ctx.textAlign = "right";
+  ctx.globalAlpha = 0.85;
+  ctx.lineJoin = "round";
+  ctx.lineWidth = size * 0.2;
+  ctx.strokeStyle = "rgba(0,0,0,0.7)";
+  ctx.strokeText(text, W * 0.95, H * 0.08);
+  ctx.fillStyle = "#fff";
+  ctx.fillText(text, W * 0.95, H * 0.08);
+  const w = ctx.measureText(text).width;
+  ctx.fillStyle = "#3ddc84";
+  ctx.fillRect(W * 0.95 - w - size * 0.9, H * 0.08 - size * 0.8, size * 0.5, size * 0.9);
+  ctx.restore();
 }
 
 async function pickCodec(W, H, bitrate, fps) {
@@ -827,7 +1096,7 @@ async function makeVideo() {
   const scenes = project.scenes;
   if (!scenes.length) throw new Error("Analyze a script first");
   const empty = scenes.findIndex(s => !s.pick);
-  if (empty >= 0) throw new Error(`Scene ${empty + 1} has no image. Tap Run all or choose one.`);
+  if (empty >= 0) throw new Error(`Scene ${empty + 1} has no picture. Add one, or tap "Cards for empty scenes".`);
   const waiting = scenes.map((s, i) => s.approved ? 0 : i + 1).filter(Boolean);
   if (waiting.length) throw new Error(`Approve these scenes first: ${waiting.slice(0, 12).join(", ")}${waiting.length > 12 ? "..." : ""}`);
 
@@ -844,21 +1113,41 @@ async function makeVideo() {
 
   const total = retime((Number($("minutes").value) || 15) * 60);
   const [W, H] = $("quality").value === "720" ? [1280, 720] : [1920, 1080];
-  const fps = 30;
-  const bitrate = W === 1920 ? 2500000 : 1200000;
-  const opts = { motion: $("motion").checked, captions: $("captions").checked };
+  const fps = Number($("fps").value) || 30;
+  const bitrate = W === 1920 ? 3000000 : 1500000;
+  const look = LOOKS[$("look").value] || LOOKS.clean;
+  const opts = {
+    motion: $("motion").checked,
+    captions: $("captions").checked,
+    subs: $("subs").checked,
+    film: $("film").checked,
+    bars: $("bars").checked,
+    title: $("titleCard").checked ? $("name").value.trim() : "",
+    brand: $("brand").value.trim()
+  };
   const { codec, mux } = await pickCodec(W, H, bitrate, fps);
-  await document.fonts.load('700 40px "Noto Sans Ethiopic"', scenes.map(s => s.caption).join(" ") || "ሀ");
+  const glyphs = [...scenes.map(s => s.caption), opts.title, opts.brand, ...(opts.subs ? scenes.map(s => s.text) : [])].join(" ");
+  await document.fonts.load('700 40px "Noto Sans Ethiopic"', glyphs || "ሀ");
 
-  const durations = scenes.map(s => Math.max(1, s.dur));
   const edges = [0];
   let acc = 0;
-  for (const d of durations) edges.push(Math.round((acc += d) * fps));
+  for (const s of scenes) edges.push(Math.round((acc += Math.max(1, s.dur)) * fps));
+  const starts = edges.slice(0, -1).map(e => e / fps);
+  const lengths = scenes.map((_, i) => (edges[i + 1] - edges[i]) / fps);
+  const ends = starts.map((s, i) => s + lengths[i]);
   const totalFrames = edges[edges.length - 1];
+  const styles = chooseStyles(scenes, lengths);
+  if (!opts.motion) styles.forEach(s => { s.motion = "still"; s.punch = 0; });
+  const subs = opts.subs ? scenes.map((s, i) => chunkText(s.text, lengths[i])) : [];
+  const overlays = makeOverlays(W, H, look, opts);
 
+  status(`Making video: about ${Math.round(bitrate * totalFrames / fps / 8 / 1048576)} MB. Keep this page open.`);
   const canvas = el("canvas", { width: W, height: H });
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { alpha: false });
   ctx.imageSmoothingQuality = "high";
+  const work = el("canvas", { width: W, height: H });
+  const wctx = work.getContext("2d", { alpha: false });
+  wctx.imageSmoothingQuality = "high";
   const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: mux, width: W, height: H, frameRate: fps }, fastStart: "in-memory" });
   let failure;
   const encoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: e => { failure = e; } });
@@ -867,25 +1156,59 @@ async function makeVideo() {
   let lock;
   try { lock = await navigator.wakeLock?.request("screen"); } catch { lock = null; }
   const prepared = new Map();
-  const load = i => prepared.get(i) || prepared.set(i, prepare(scenes[i])).get(i);
+  const load = i => prepared.get(i) || prepared.set(i, prepare(scenes[i], look)).get(i);
   $("progress").hidden = false;
   $("progress").value = 0;
   let n = 0;
   try {
     for (let i = 0; i < scenes.length; i++) {
       const cur = await load(i);
-      const nextLoad = i + 1 < scenes.length ? load(i + 1) : null;
+      const prev = i > 0 ? await load(i - 1) : null;
+      const next = i + 1 < scenes.length ? await load(i + 1) : null;
+      const xPrev = i > 0 ? styles[i - 1].x : 0;
+      const xNext = styles[i].x;
       const frames = edges[i + 1] - edges[i];
-      const xf = Math.min(0.5, durations[i] / 3);
-      let next = null;
       for (let f = 0; f < frames; f++) {
-        const lt = f / fps;
-        drawScene(ctx, cur, { t: lt / durations[i], lt, dur: durations[i] }, W, H, i, opts, 1);
-        const left = durations[i] - lt;
-        if (nextLoad && left < xf) {
-          next ??= await nextLoad;
-          drawScene(ctx, next, { t: 0, lt: 0, dur: durations[i + 1] }, W, H, i + 1, opts, 1 - left / xf);
+        const T = starts[i] + f / fps;
+        const lt = T - starts[i];
+        const layer = (j, asset) => () => paint(wctx, asset, (T - starts[j]) / lengths[j], T - starts[j], styles[j], W, H);
+        wctx.fillStyle = "#000";
+        wctx.fillRect(0, 0, W, H);
+        if (xPrev && lt < xPrev / 2) {
+          transitionFrame(wctx, styles[i - 1].transition, (T - (starts[i] - xPrev / 2)) / xPrev, layer(i - 1, prev), layer(i, cur), W, H);
+        } else if (xNext && T > ends[i] - xNext / 2) {
+          transitionFrame(wctx, styles[i].transition, (T - (ends[i] - xNext / 2)) / xNext, layer(i, cur), layer(i + 1, next), W, H);
+        } else {
+          layer(i, cur)();
         }
+
+        ctx.drawImage(work, 0, 0);
+        if (overlays.tint) {
+          ctx.globalCompositeOperation = "soft-light";
+          ctx.globalAlpha = look.tint[2];
+          ctx.drawImage(overlays.tint, 0, 0);
+          ctx.globalCompositeOperation = "source-over";
+          ctx.globalAlpha = 1;
+        }
+        if (overlays.film) ctx.drawImage(overlays.film[n % 3], 0, 0);
+        if (opts.bars) {
+          const bar = Math.max(0, (H - W / 2.39) / 2);
+          ctx.fillStyle = "#000";
+          ctx.fillRect(0, 0, W, bar);
+          ctx.fillRect(0, H - bar, W, bar);
+        }
+        if (opts.title && i === 0) drawTitle(ctx, opts.title, lt, W, H);
+        if (opts.captions && cur.caption && !cur.card) drawStrap(ctx, cur.caption, lt, lengths[i], W, H, opts.subs ? H * 0.74 : H * 0.86);
+        if (opts.subs) drawSubtitle(ctx, subs[i], lt, W, H);
+        if (opts.brand) drawBrand(ctx, opts.brand, W, H);
+        const dark = Math.max(i === 0 ? 1 - lt / 0.7 : 0, i === scenes.length - 1 ? 1 - (lengths[i] - lt) / 0.9 : 0);
+        if (dark > 0) {
+          ctx.globalAlpha = clamp01(dark);
+          ctx.fillStyle = "#000";
+          ctx.fillRect(0, 0, W, H);
+          ctx.globalAlpha = 1;
+        }
+
         const vf = new VideoFrame(canvas, { timestamp: Math.round(n * 1e6 / fps), duration: Math.round(1e6 / fps) });
         encoder.encode(vf, { keyFrame: n % (fps * 2) === 0 });
         vf.close();
@@ -924,6 +1247,48 @@ async function makeVideo() {
   status(`Video ready: ${clock(total)} long, no sound. Add your voice and music in CapCut.`);
 }
 
+$("bulk").onchange = () => run(async () => {
+  const files = [...$("bulk").files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  $("bulk").value = "";
+  if (!files.length) return;
+  if (!project.scenes.length) throw new Error("Analyze the script first");
+  let at = project.scenes.findIndex(s => !s.pick);
+  if (at < 0) {
+    if (!confirm("Every scene already has a picture. Replace them from scene 1?")) return;
+    at = 0;
+  }
+  const failed = [];
+  let added = 0;
+  for (const file of files) {
+    if (at >= project.scenes.length) break;
+    status(`Adding picture ${added + failed.length + 1} of ${files.length}...`);
+    try {
+      const scene = project.scenes[at];
+      scene.pick = { source: "My upload", blob: await normalizeImage(file) };
+      scene.approved = true;
+      added++;
+    } catch {
+      failed.push(file.name);
+    }
+    at++;
+  }
+  const extra = files.length - added - failed.length;
+  await save();
+  render();
+  status(`Added ${added} pictures.${failed.length ? ` Could not read: ${failed.join(", ")}. Those scenes stay empty.` : ""}${extra > 0 ? ` ${extra} extra pictures were left over.` : ""}`);
+});
+$("fillCards").onclick = () => run(async () => {
+  let made = 0;
+  for (const scene of project.scenes.filter(s => !s.pick)) {
+    await useCard(scene);
+    made++;
+  }
+  await save();
+  render();
+  status(`Made ${made} cards for empty scenes`);
+});
+$("brand").value = localStorage.getItem("brand") || "";
+$("brand").onchange = () => localStorage.setItem("brand", $("brand").value);
 $("model").onchange = () => localStorage.setItem("model", $("model").value);
 $("shareAlike").onchange = () => localStorage.setItem("shareAlike", $("shareAlike").checked);
 $("loadModels").onclick = () => run(loadModels);
