@@ -23,7 +23,7 @@ button:disabled{opacity:.5}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px}
 .row>.grow{flex:1;min-width:150px}
 .muted{color:var(--muted);font-size:13px}
-.secs{width:90px}.synctext{margin:8px 0;max-height:30vh;overflow:auto;font-size:1.15em;line-height:1.5}#syncAudio{width:100%}.head{display:flex;justify-content:space-between;gap:8px;font-weight:700}
+.mini{min-height:64px}.secs{width:90px}.synctext{margin:8px 0;max-height:30vh;overflow:auto;font-size:1.15em;line-height:1.5}#syncAudio{width:100%}.head{display:flex;justify-content:space-between;gap:8px;font-weight:700}
 .tag{color:var(--accent);font-size:12px;text-transform:uppercase}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin-top:10px}
 .item{border:2px solid transparent;border-radius:8px;overflow:hidden;background:var(--bg);cursor:pointer}
@@ -47,14 +47,14 @@ video{width:100%;border-radius:8px;margin-top:10px;background:#000}
 </head>
 <body>
 <section id="gate">
-<h1>Footage Finder</h1>
+<h1>Footage Finder Studio</h1>
 <p id="gateText">Loading...</p>
 <button id="signIn" class="main" hidden>Sign in with Google</button>
 <button id="signOutGate" hidden>Sign out</button>
 </section>
 
 <main id="app" hidden>
-<div class="row"><h1 class="grow">Footage Finder</h1><button id="signOutApp">Sign out</button></div>
+<div class="row"><h1 class="grow">Footage Finder Studio</h1><button id="signOutApp">Sign out</button></div>
 
 <details id="adminPanel" hidden>
 <summary>Users <span id="pendingCount" class="tag"></span></summary>
@@ -78,6 +78,7 @@ video{width:100%;border-radius:8px;margin-top:10px;background:#000}
 <div class="row"><select id="projects" class="grow"></select><button id="newProject">New video</button><button id="deleteProject">Delete</button></div>
 <input id="name" placeholder="Video title">
 <textarea id="script" placeholder="Paste the Amharic script here"></textarea>
+<label>Video type<select id="kind"><option value="tech">Technology lesson</option><option value="football">Football</option></select></label>
 <div class="row">
 <label class="grow">Narration length in minutes<input id="minutes" type="number" min="0.5" step="0.1" value="15"></label>
 <label class="file">Use my voice file<input id="voiceFile" type="file" accept="audio/*" hidden></label>
@@ -98,17 +99,24 @@ video{width:100%;border-radius:8px;margin-top:10px;background:#000}
 <div><b>Video</b> <span id="approvedCount" class="muted"></span></div>
 <div class="row"><label class="file">Add pictures in order<input id="bulk" type="file" accept="image/*" multiple hidden></label><button id="fillCards">Cards for empty scenes</button></div>
 <div class="muted">Name your files 01, 02, 03... They fill the scenes from the first empty one.</div>
-<label>Look<select id="look"><option value="cinematic">Cinematic (teal and orange)</option><option value="broadcast">Sports broadcast (vivid)</option><option value="moody">Dark and moody</option><option value="clean">Clean (no grade)</option></select></label>
+<div class="row"><button id="directBtn" class="main">Plan the edit with AI</button></div>
+<div class="muted">Gemini looks at every picture and decides the camera focus, spotlight, motion and transitions. Make video does this by itself if you skip it.</div>
+<label>Look<select id="look"><option value="tech">Tech clean (sharp, for screens and text)</option><option value="broadcast">Sports broadcast (vivid)</option><option value="cinematic">Cinematic (teal and orange)</option><option value="moody">Dark and moody</option><option value="clean">No color grade</option></select></label>
+<label>Accent color<select id="accent"><option value="green">Green</option><option value="blue">Blue</option><option value="orange">Orange</option><option value="purple">Purple</option><option value="pink">Pink</option></select></label>
 <div class="checks">
-<label><input id="motion" type="checkbox" checked> Slow camera moves</label>
-<label><input id="film" type="checkbox" checked> Film look (vignette and light grain)</label>
-<label><input id="bars" type="checkbox"> Cinema bars</label>
+<label><input id="autoDirect" type="checkbox" checked> Let the AI Director plan the edit</label>
+<label><input id="overlays" type="checkbox" checked> Chapter titles, key terms, steps and code from the script</label>
+<label><input id="motion" type="checkbox" checked> Camera moves</label>
+<label><input id="showProgress" type="checkbox" checked> Progress line at the bottom</label>
 <label><input id="captions" type="checkbox" checked> Name captions</label>
 <label><input id="subs" type="checkbox"> Subtitles from the script</label>
 <label><input id="titleCard" type="checkbox" checked> Title at the start</label>
+<label><input id="film" type="checkbox"> Film look (vignette and grain)</label>
+<label><input id="bars" type="checkbox"> Cinema bars</label>
 </div>
-<input id="brand" placeholder="Channel tag in the corner, for example Make Football">
-<div class="row"><label class="grow">Quality<select id="quality"><option value="1080">1080p</option><option value="720">720p (smaller file)</option></select></label><label class="grow">Frame rate<select id="fps"><option value="30">30 fps</option><option value="24">24 fps (cinema, faster)</option></select></label></div>
+<input id="brand" placeholder="Channel tag in the corner, for example AHADI Coder">
+<label>Quality<select id="quality"><option value="1080hq">1080p full quality (6 Mbps)</option><option value="1080">1080p balanced (3.5 Mbps)</option><option value="720">720p smaller file</option></select></label>
+<div class="row"><label class="grow">Frame rate<select id="fps"><option value="30">30 fps</option><option value="60">60 fps (smoother, slower)</option><option value="24">24 fps (faster)</option></select></label><label class="grow">Files<select id="parts"><option value="auto">Split into parts (safer for phones)</option><option value="one">One file</option></select></label></div>
 <div class="row"><button id="approveAll">Approve all</button><button id="makeVideo" class="main">Make video</button></div>
 <progress id="progress" value="0" max="100" hidden></progress>
 <div id="videoResult"></div>
